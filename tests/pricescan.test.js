@@ -6,7 +6,9 @@ var {
   PRICESCAN_STORAGE_KEY,
   normalizeBarcode,
   classifyBarcode,
-  buildCustomerPayload
+  buildCustomerPayload,
+  shouldCommitScan,
+  SCAN_CONFIRM_MS
 } = require('../pricescan.js');
 
 assert.strictEqual(PRICESCAN_CHANNEL, 'satken-customer', 'channel name is stable');
@@ -50,5 +52,31 @@ assert.strictEqual(buildCustomerPayload(null), null, 'null product yields null p
 
 var noCode = buildCustomerPayload({barcode:'1', item_name:'X', item_code:null, mrp:'5', sale_price:'5', discount_pct:'0.00', savings_amount:'0.00'});
 assert.strictEqual(noCode.itemCode, '', 'missing item code becomes empty string, not null');
+
+// ── scan confirmation ──
+// A single decoded frame must never be acted on: this screen shows a customer
+// a price, so a ZXing misread is both visible and costly. The same code has to
+// arrive twice, close together, before it counts.
+var W = SCAN_CONFIRM_MS;
+assert.strictEqual(W, 1500, 'the confirmation window is 1.5s');
+
+assert.strictEqual(shouldCommitScan(null, 0, '8901234567890', 1000, W), false,
+  'the very first read is never committed — there is nothing to confirm it');
+assert.strictEqual(shouldCommitScan('8901234567890', 1000, '8901234567890', 1400, W), true,
+  'the same code again inside the window is committed');
+assert.strictEqual(shouldCommitScan('8901234567890', 1000, '8901234567891', 1400, W), false,
+  'a DIFFERENT code inside the window is not a confirmation — this is the misread case');
+assert.strictEqual(shouldCommitScan('8901234567890', 1000, '8901234567890', 4000, W), false,
+  'the same code long after the window has lapsed starts over, it does not commit');
+assert.strictEqual(shouldCommitScan('8901234567890', 1000, '8901234567890', 2500, W), false,
+  'exactly at the boundary (dt === 1500) the window has already closed');
+assert.strictEqual(shouldCommitScan('8901234567890', 1000, '8901234567890', 2499, W), true,
+  'one millisecond inside the boundary still commits');
+assert.strictEqual(shouldCommitScan('8901234567890', 1000, '8901234567890', 1000, W), true,
+  'two reads in the same millisecond still count as two frames');
+assert.strictEqual(shouldCommitScan('8901234567890', 1000, '8901234567890', 900, W), false,
+  'a backwards clock is not a confirmation');
+assert.strictEqual(shouldCommitScan('8901234567890', 1000, '', 1400, W), false,
+  'an empty read never confirms');
 
 console.log('pricescan tests passed');

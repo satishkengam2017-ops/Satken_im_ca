@@ -92,11 +92,13 @@ function startCamera(){
       zx.BarcodeFormat.EAN_8,
       zx.BarcodeFormat.UPC_A,
       zx.BarcodeFormat.UPC_E,
-      zx.BarcodeFormat.CODE_128,
-      zx.BarcodeFormat.CODE_39,
-      zx.BarcodeFormat.ITF,
-      zx.BarcodeFormat.DATA_MATRIX,
-      zx.BarcodeFormat.QR_CODE
+      zx.BarcodeFormat.CODE_128
+      // Retail barcodes only, and every format above carries a check digit that
+      // ZXing verifies. CODE_39 (checksum optional, unverified by default) and
+      // ITF (no checksum, variable length, so a partial read of a long symbol
+      // decodes as a valid shorter number) were the two misread sources and are
+      // deliberately absent. QR and Data Matrix are not used on shelf labels and
+      // only widened the search.
     ].filter(Boolean);
     if(formats.length>0) hints.set(zx.DecodeHintType?zx.DecodeHintType.POSSIBLE_FORMATS:2, formats);
     codeReader=new zx.BrowserMultiFormatReader(hints);
