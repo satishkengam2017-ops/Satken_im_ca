@@ -213,9 +213,10 @@ function startPriceScanCamera(){
       zx.BarcodeFormat.EAN_8,
       zx.BarcodeFormat.UPC_A,
       zx.BarcodeFormat.UPC_E,
-      zx.BarcodeFormat.CODE_128,
-      zx.BarcodeFormat.CODE_39,
-      zx.BarcodeFormat.ITF
+      zx.BarcodeFormat.CODE_128
+      // Retail barcodes only. Every format above carries a check digit ZXing
+      // verifies; CODE_39 and ITF do not reliably, and were misreading.
+      // Keep this list in step with startCamera() in app.js.
     ].filter(Boolean);
     if(formats.length>0)hints.set(zx.DecodeHintType?zx.DecodeHintType.POSSIBLE_FORMATS:2, formats);
     psCodeReader=new zx.BrowserMultiFormatReader(hints);
@@ -256,6 +257,9 @@ function startPriceScanCamera(){
 
 function stopPriceScanCamera(){
   if(psCodeReader){ try{ psCodeReader.reset(); }catch(e){} psCodeReader=null; }
+  // Drop any half-confirmed code: it must not pair with a frame from the next
+  // session and commit a barcode the user never meant to scan.
+  clearPriceScanPending();
   var ph=document.getElementById('ps-placeholder');
   if(ph)ph.style.display='flex';
   var line=document.getElementById('ps-scanline');
@@ -286,9 +290,52 @@ function bindPriceScanLifecycle(){
 
 /* One successful decode is enough: stop the camera, then look the product up.
    This is a price check, not a counting session, so it must not keep firing. */
+/* ── SCAN CONFIRMATION BUFFER ──
+   One decoded frame is not proof. ZXing can misread a blurred or angled
+   symbol, and this screen shows a customer a price, so a wrong read is both
+   visible and costly. Require the SAME code from two separate frames within
+   1500ms before acting — the rule handleScan() already applies in app.js.
+   A misread has to repeat itself identically to get through, which is far
+   less likely than producing one bad frame. */
+var SCAN_CONFIRM_MS=1500;
+var psPendingScan=null, psPendingTime=0, psPendingTimer=null;
+
+/* The acceptance rule, kept pure so it can be tested without a camera or a
+   DOM: a read is acted on only when it repeats the pending read inside the
+   window. A negative gap (clock moved backwards) is not a confirmation. */
+function shouldCommitScan(pendingCode, pendingTime, code, now, windowMs){
+  if(!pendingCode||!code||pendingCode!==code)return false;
+  var dt=now-pendingTime;
+  return dt>=0&&dt<windowMs;
+}
+
+function clearPriceScanPending(){
+  psPendingScan=null;
+  if(psPendingTimer){ clearTimeout(psPendingTimer); psPendingTimer=null; }
+}
+
 function onPriceScanDetected(code){
   var barcode=normalizeBarcode(code);
   if(!barcode||barcode.length<6)return;
+  if(!PRODUCT_BARCODE_RE.test(barcode))return;
+
+  var now=Date.now();
+  if(shouldCommitScan(psPendingScan, psPendingTime, barcode, now, SCAN_CONFIRM_MS)){
+    clearPriceScanPending();
+    commitPriceScan(barcode);
+    return;
+  }
+
+  psPendingScan=barcode;
+  psPendingTime=now;
+  if(psPendingTimer)clearTimeout(psPendingTimer);
+  psPendingTimer=setTimeout(function(){ psPendingScan=null; psPendingTimer=null; }, SCAN_CONFIRM_MS);
+
+  var statusEl=document.getElementById('ps-status');
+  if(statusEl)statusEl.textContent='Hold steady…';
+}
+
+function commitPriceScan(barcode){
   stopPriceScanCamera();
   var statusEl=document.getElementById('ps-status');
   if(statusEl)statusEl.textContent='Scanned '+barcode+' — looking up…';
@@ -356,6 +403,8 @@ if(typeof module!=='undefined'&&module.exports){
     PRICESCAN_STORAGE_KEY:PRICESCAN_STORAGE_KEY,
     normalizeBarcode:normalizeBarcode,
     classifyBarcode:classifyBarcode,
-    buildCustomerPayload:buildCustomerPayload
+    buildCustomerPayload:buildCustomerPayload,
+    shouldCommitScan:shouldCommitScan,
+    SCAN_CONFIRM_MS:SCAN_CONFIRM_MS
   };
 }
